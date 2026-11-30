@@ -4,7 +4,7 @@ import { type ErrorCode, ThrongError } from './contract.ts';
 import type { Semaphore } from './semaphore.ts';
 
 /** setTimeout fires at once above this; a longer timeout_s is effectively "no timeout" anyway. */
-const MAX_TIMER_MS = 2 ** 31 - 1;
+export const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export interface TurnHooks {
     /** Called first on a cancel or timeout, before `session/cancel` goes out. */

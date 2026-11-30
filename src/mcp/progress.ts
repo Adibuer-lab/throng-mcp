@@ -9,10 +9,10 @@ export interface ProgressNotification {
     params: { progressToken: string | number; progress: number; message?: string };
 }
 
-/** The slice of the SDK's `RequestHandlerExtra` progress needs. */
+/** The slice of the SDK's request context (`ctx.mcpReq`) progress needs. */
 export interface ProgressExtra {
     _meta?: { progressToken?: string | number | undefined } | undefined;
-    sendNotification: (notification: ProgressNotification) => Promise<void>;
+    notify: (notification: ProgressNotification) => Promise<void>;
 }
 
 export interface ProgressOptions {
@@ -20,6 +20,10 @@ export interface ProgressOptions {
     heartbeatMs?: number;
     now?: () => number;
 }
+
+/** Progress texts, shared with tasks' statusMessage (tasks.ts). */
+export const queuedMessage = (position: number): string => `queued (${position})`;
+export const writingMessage = (chars: number): string => `agent is writing… (${chars} chars)`;
 
 /** `noProgress` when the client didn't ask for progress (no `progressToken`). */
 export function createProgress(extra: ProgressExtra, options: ProgressOptions = {}): Progress {
@@ -53,7 +57,7 @@ class McpProgress implements Progress {
 
     queued(position: number): void {
         this.#queuedAt ??= this.#now();
-        this.#send(`queued (${position})`);
+        this.#send(queuedMessage(position));
         this.#ensureHeartbeat();
     }
 
@@ -75,7 +79,7 @@ class McpProgress implements Progress {
         const t = this.#now();
         if (t - this.#lastText < this.#textEveryMs) return;
         this.#lastText = t;
-        this.#send(`agent is writing… (${chars} chars)`);
+        this.#send(writingMessage(chars));
     }
 
     done(): void {
@@ -94,7 +98,7 @@ class McpProgress implements Progress {
         const progress = ++this.#counter;
         const params = { progressToken: this.#token, progress, message };
         this.#chain = this.#chain
-            .then(() => this.#extra.sendNotification({ method: 'notifications/progress', params }))
+            .then(() => this.#extra.notify({ method: 'notifications/progress', params }))
             .catch((err: unknown) => {
                 if (this.#failed) return;
                 this.#failed = true;

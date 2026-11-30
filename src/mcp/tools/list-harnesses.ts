@@ -1,4 +1,5 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
 import { readDepth } from '../../config.ts';
 import { listHarnesses } from '../../list.ts';
 import type { ToolEnv } from '../tools.ts';
@@ -13,7 +14,7 @@ export function register(server: McpServer, env: ToolEnv): void {
                 'Lists valid agent values for run_thronglet: installed harnesses with their models and effort levels, ' +
                 'installed or configured ones that cannot run with the reason, and the server limits. Built-in harnesses ' +
                 'that are not installed are not listed.',
-            inputSchema: {},
+            inputSchema: z.object({}),
             // Not read-only: each probe opens a session, and Cursor persists it under ~/.cursor/acp-sessions.
             annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
         },

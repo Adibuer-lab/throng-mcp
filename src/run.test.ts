@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ElicitResult } from '@modelcontextprotocol/sdk/types.js';
+import type { ElicitResult } from '@modelcontextprotocol/server';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { loadConfig, type LoadedConfig } from './config.ts';
 import type { RunFailure, RunSuccess } from './contract.ts';
@@ -499,7 +499,7 @@ describe('runThronglet', () => {
         const sent: string[] = [];
         const extra = {
             _meta: { progressToken: 'p' },
-            sendNotification: (n: ProgressNotification) => {
+            notify: (n: ProgressNotification) => {
                 sent.push(n.params.message ?? '');
                 return Promise.resolve();
             },

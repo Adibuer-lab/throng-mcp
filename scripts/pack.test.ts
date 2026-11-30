@@ -64,7 +64,7 @@ it(
         expect(manifest).not.toHaveProperty('dependencies');
         expect(manifest).not.toHaveProperty('peerDependencies');
         const licenses = readFileSync(join(pkg, 'dist', 'THIRD_PARTY_LICENSES.md'), 'utf8');
-        expect(licenses).toContain('@modelcontextprotocol/sdk@');
+        expect(licenses).toContain('@modelcontextprotocol/server@');
         expect(licenses).toContain('zod@');
         const distSize = readdirSync(join(pkg, 'dist'), { recursive: true, encoding: 'utf8' })
             .map(file => statSync(join(pkg, 'dist', file)))

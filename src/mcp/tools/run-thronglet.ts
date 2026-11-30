@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { parseAgentSpec } from '../../agent-spec.ts';
@@ -86,12 +86,12 @@ export function register(server: McpServer, env: ToolEnv): void {
                 '{session_id, text, stop_reason, usage, duration_s, warnings?}; with schema, structured replaces text. ' +
                 'description names the thronglet for listings. ' +
                 BACKGROUND_NOTE,
-            inputSchema,
+            inputSchema: z.object(inputSchema),
             annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
         },
-        (args, extra) =>
+        (args, call) =>
             args.background
-                ? env.callBackground(extra, ctx => runThronglet(args, ctx))
-                : env.callRun(extra, ctx => runThronglet(args, ctx))
+                ? env.callBackground(call, ctx => runThronglet(args, ctx))
+                : env.callRun(call, ctx => runThronglet(args, ctx))
     );
 }

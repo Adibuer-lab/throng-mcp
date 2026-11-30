@@ -6,13 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import {
-    CallToolResultSchema,
-    type ElicitRequest,
-    type ElicitRequestFormParams,
-    type ElicitResult,
-} from '@modelcontextprotocol/sdk/types.js';
+import type { Client, ElicitRequest, ElicitRequestFormParams, ElicitResult } from '@modelcontextprotocol/client';
 import type {
     CancelThrongletOutput,
     ListHarnessesOutput,
@@ -21,7 +15,16 @@ import type {
     RunSuccess,
     TurnPending,
 } from './contract.ts';
-import { connectServer, fakeAgent, fakeClaudeConfig, payloadOf, serverEnv as cleanEnv } from '../test/mcp-server.ts';
+import {
+    connectModern,
+    connectServer,
+    fakeAgent,
+    fakeClaudeConfig,
+    type ModernConnection,
+    payloadOf,
+    serverEnv as cleanEnv,
+} from '../test/mcp-server.ts';
+import { TASKS_EXTENSION } from './mcp/tasks.ts';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'throng-mcp-'));
@@ -383,7 +386,6 @@ describe('run_thronglet over stdio', () => {
                         name: 'run_thronglet',
                         arguments: { agent: 'claude/fake-small', prompt: 'hi', cwd: repo, description: 'test' },
                     },
-                    undefined,
                     {
                         signal: controller.signal,
                     }
@@ -404,7 +406,6 @@ describe('run_thronglet over stdio', () => {
                     name: 'run_thronglet',
                     arguments: { agent: 'claude/fake-small', prompt: 'hi', cwd: repo, description: 'test' },
                 },
-                CallToolResultSchema,
                 { onprogress: p => void messages.push(p.message ?? '') }
             );
             expect(result.isError).toBe(undefined);
@@ -701,5 +702,217 @@ describe('run_thronglet over stdio', () => {
         } finally {
             await without.close();
         }
+    });
+});
+
+describe('Tasks extension on protocol revision 2026-07-28', () => {
+    const run = { agent: 'claude/fake-small', prompt: 'hi', cwd: repo, description: 'task test' };
+    const withTasks = { tasks: true };
+
+    async function connect(scenario: string, config = ''): Promise<{ server: ModernConnection; tag: string }> {
+        const tag = newTag();
+        const file = writeConfig(`task-${tag}.yaml`, fakeClaudeConfig(tag, scenario, {}, config));
+        const server = await connectModern({
+            entry: 'src/mcp.ts',
+            cwd: repo,
+            env: serverEnv({ THRONG_MCP_CONFIG: file, THRONG_MCP_CACHE_DIR: join(dir, 'cache') }),
+        });
+        return { server, tag };
+    }
+
+    /** tasks/get until `done` holds for the task; returns that state. */
+    async function poll(
+        server: ModernConnection,
+        taskId: unknown,
+        done: (task: Record<string, unknown>) => boolean
+    ): Promise<Record<string, unknown>> {
+        const deadline = Date.now() + 10_000;
+        for (;;) {
+            const { result } = await server.request('tasks/get', { taskId }, withTasks);
+            if (result && done(result)) return result;
+            if (Date.now() > deadline) expect.unreachable(`task state: ${JSON.stringify(result)}`);
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+    }
+    const terminal = (task: Record<string, unknown>) =>
+        ['completed', 'failed', 'cancelled'].includes(String(task.status));
+    const payload = (result: unknown) => payloadOf(result as Record<string, unknown>);
+    const start = (
+        server: ModernConnection,
+        args: Record<string, unknown>,
+        caps: { tasks?: boolean; elicitation?: boolean } = withTasks
+    ) => server.request('tools/call', { name: 'run_thronglet', arguments: args }, caps);
+
+    it('advertised by server/discover; only a call that lists the extension gets a task', async () => {
+        const { server } = await connect('echo');
+        try {
+            const discover = await server.request('server/discover', {});
+            expect(discover.result?.capabilities).toMatchObject({
+                extensions: { [TASKS_EXTENSION]: {} },
+            });
+
+            const plain = await start(server, run, {});
+            expect(plain.result?.resultType).toBe('complete');
+            expect((payload(plain.result) as RunSuccess).text?.startsWith('echo: ')).toBe(true);
+
+            const created = await start(server, run);
+            expect(created.result).toMatchObject({ resultType: 'task', status: 'working', ttlMs: null });
+            const task = await poll(server, created.result?.taskId, terminal);
+            expect(task.status).toBe('completed');
+            expect((payload(task.result) as RunSuccess).text?.startsWith('echo: ')).toBe(true);
+
+            // background: true keeps its own contract: the acceptance, not a task.
+            const accepted = await start(server, { ...run, background: true });
+            expect(accepted.result?.resultType).toBe('complete');
+            expect((payload(accepted.result) as TurnPending).state).toMatch(/^(running|queued)$/);
+        } finally {
+            await server.close();
+        }
+    });
+
+    it('wait_thronglet as a task collects the turn of a background run', async () => {
+        const { server } = await connect('echo');
+        try {
+            const accepted = await start(server, { ...run, background: true }, {});
+            const { session_id } = payload(accepted.result) as TurnPending;
+            const waited = await server.request(
+                'tools/call',
+                { name: 'wait_thronglet', arguments: { session_id } },
+                withTasks
+            );
+            expect(waited.result?.resultType).toBe('task');
+            const task = await poll(server, waited.result?.taskId, terminal);
+            expect(task.status).toBe('completed');
+            const success = payload(task.result) as RunSuccess;
+            expect(success.session_id).toBe(session_id);
+            expect(success.text?.startsWith('echo: ')).toBe(true);
+        } finally {
+            await server.close();
+        }
+    });
+
+    it('a failed run is a completed task whose result is the tool error', async () => {
+        const { server } = await connect('echo');
+        try {
+            const created = await start(server, { ...run, agent: 'claude/nope' });
+            const task = await poll(server, created.result?.taskId, terminal);
+            expect(task.status).toBe('completed');
+            expect((task.result as { isError?: boolean }).isError).toBe(true);
+            expect(payload(task.result)).toMatchObject({ code: 'model_rejected' });
+        } finally {
+            await server.close();
+        }
+    });
+
+    it('tasks/get, tasks/update and tasks/cancel need the extension on the request and a known task', async () => {
+        const { server } = await connect('echo');
+        try {
+            const created = await start(server, run);
+            const taskId = created.result?.taskId;
+            for (const method of ['tasks/get', 'tasks/update', 'tasks/cancel'])
+                expect((await server.request(method, { taskId })).error?.code, method).toBe(-32021);
+            const unknown = await server.request('tasks/get', { taskId: 'no-such-task' }, withTasks);
+            expect(unknown.error?.code).toBe(-32602);
+            expect(unknown.error?.message).toContain('Task not found');
+        } finally {
+            await server.close();
+        }
+    });
+
+    it('tasks/cancel cancels the task and stops its turn', async () => {
+        const { server, tag } = await connect('hang');
+        try {
+            const created = await start(server, run);
+            await poll(server, created.result?.taskId, task => task.statusMessage === 'running');
+            const cancel = await server.request('tasks/cancel', { taskId: created.result?.taskId }, withTasks);
+            expect(cancel.error).toBe(undefined);
+            expect((await poll(server, created.result?.taskId, terminal)).status).toBe('cancelled');
+            await waitFor(() => !tagAlive(tag), 5000, 'adapter outlived the cancelled task');
+        } finally {
+            await server.close();
+        }
+    });
+
+    describe('permission questions', () => {
+        const withDialog = { tasks: true, elicitation: true };
+        const asking = (task: Record<string, unknown>) => task.status === 'input_required';
+        const inputRequest = (task: Record<string, unknown>) => {
+            const requests = Object.entries(
+                task.inputRequests as Record<string, { method: string; params: ElicitRequestFormParams }>
+            );
+            expect(requests).toHaveLength(1);
+            return requests[0] ?? expect.unreachable('input request');
+        };
+
+        it('are input requests of the task, answered with tasks/update', async () => {
+            const { server } = await connect('permission', 'permissions: elicit');
+            try {
+                const created = await start(server, run, withDialog);
+                const [key, request] = inputRequest(await poll(server, created.result?.taskId, asking));
+                expect(request.method).toBe('elicitation/create');
+                expect(request.params.message.split('\n')[0]).toBe('[task test] write notes.txt');
+                await server.request(
+                    'tasks/update',
+                    {
+                        taskId: created.result?.taskId,
+                        inputResponses: { [key]: { action: 'accept', content: { decision: 'allow_once' } } },
+                    },
+                    withDialog
+                );
+                const task = await poll(server, created.result?.taskId, terminal);
+                expect((payload(task.result) as RunSuccess).text).toBe('allowed');
+            } finally {
+                await server.close();
+            }
+        });
+
+        it('go unanswered past elicitation_s: the question is withdrawn and the permission cancelled', async () => {
+            const { server } = await connect('permission', 'permissions: elicit\nlimits:\n  elicitation_s: 0.3');
+            try {
+                const created = await start(server, run, withDialog);
+                await poll(server, created.result?.taskId, asking);
+                const task = await poll(server, created.result?.taskId, terminal);
+                expect(task.status).toBe('completed');
+                expect(task.inputRequests).toBe(undefined);
+                expect((payload(task.result) as RunSuccess).text).toBe('cancelled');
+            } finally {
+                await server.close();
+            }
+        });
+
+        it('tasks/cancel while a question is open ends the task and its turn', async () => {
+            const { server, tag } = await connect('permission', 'permissions: elicit');
+            try {
+                const created = await start(server, run, withDialog);
+                await poll(server, created.result?.taskId, asking);
+                await server.request('tasks/cancel', { taskId: created.result?.taskId }, withDialog);
+                const task = await poll(server, created.result?.taskId, terminal);
+                expect(task.status).toBe('cancelled');
+                expect(task.inputRequests).toBe(undefined);
+                await waitFor(() => !tagAlive(tag), 5000, 'adapter outlived the cancelled task');
+            } finally {
+                await server.close();
+            }
+        });
+
+        it('reach no one when the client has no elicitation: auto rejects, elicit refuses the run', async () => {
+            const auto = await connect('permission', 'permission_answers: auto');
+            try {
+                const created = await start(auto.server, run);
+                const task = await poll(auto.server, created.result?.taskId, terminal);
+                expect((payload(task.result) as RunSuccess).text).toBe('rejected');
+            } finally {
+                await auto.server.close();
+            }
+            // A call without a task has no channel for questions on this protocol revision.
+            const elicit = await connect('permission', 'permissions: elicit');
+            try {
+                const plain = await start(elicit.server, run, { tasks: false, elicitation: true });
+                expect(plain.result?.isError).toBe(true);
+                expect(payload(plain.result)).toMatchObject({ code: 'elicitation_unsupported' });
+            } finally {
+                await elicit.server.close();
+            }
+        });
     });
 });

@@ -2,6 +2,7 @@ import { ThrongError, type TurnPending } from './contract.ts';
 import type { Progress } from './progress.ts';
 import type { SessionRegistry } from './registry.ts';
 import type { RunOutcome } from './run.ts';
+import { MAX_TIMER_MS } from './lifecycle.ts';
 import { resolveState } from './session-state.ts';
 import { loadSessionRecord, type SessionRecord } from './sessions.ts';
 
@@ -25,8 +26,6 @@ export interface WaitDeps {
 }
 
 const DEFAULT_POLL_MS = 1000;
-/** setTimeout fires at once above this. */
-const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * Resolves with the last turn's outcome once no turn on the session runs or waits (in this process; a turn of another

@@ -4,9 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { DEFAULT_EXIT_GRACE_MS } from '../../src/acp/worker.ts';
 import { parseAgentSpec } from '../../src/agent-spec.ts';
 import { resolveModel } from '../../src/harnesses/select.ts';
@@ -187,12 +186,15 @@ async function turn(name: string, args: Record<string, unknown>): Promise<Record
         // The run's own timeout_s decides; the SDK's 60 s request default must not cut it short.
         timeout: (timeoutS + 60) * 1000,
     };
-    if (!withBackground) return client.callTool({ name, arguments: args }, CallToolResultSchema, options);
-    const accepted = await client.callTool({ name, arguments: { ...args, background: true } }, CallToolResultSchema, {
-        ...options,
-        // Acceptance: the handshake, plus a possible wait for a semaphore slot.
-        timeout: 300_000,
-    });
+    if (!withBackground) return client.callTool({ name, arguments: args }, options);
+    const accepted = await client.callTool(
+        { name, arguments: { ...args, background: true } },
+        {
+            ...options,
+            // Acceptance: the handshake, plus a possible wait for a semaphore slot.
+            timeout: 300_000,
+        }
+    );
     if (accepted.isError === true) return accepted;
     const pending = JSON.parse(textOf(accepted)) as Partial<TurnPending>;
     console.log(`   pending: ${textOf(accepted)}`);
@@ -204,16 +206,18 @@ async function turn(name: string, args: Record<string, unknown>): Promise<Record
     say(`wait_thronglet session_id=${pending.session_id} timeout_s=${timeoutS}`);
     return client.callTool(
         { name: 'wait_thronglet', arguments: { session_id: pending.session_id, timeout_s: timeoutS } },
-        CallToolResultSchema,
         options
     );
 }
 
 /** The session's row in list_thronglets, printed. */
 async function listedRow(sessionId: string | undefined): Promise<ThrongletInfo | undefined> {
-    const listed = await client.callTool({ name: 'list_thronglets', arguments: {} }, CallToolResultSchema, {
-        timeout: 60_000,
-    });
+    const listed = await client.callTool(
+        { name: 'list_thronglets', arguments: {} },
+        {
+            timeout: 60_000,
+        }
+    );
     const row = (JSON.parse(textOf(listed)) as Partial<ListThrongletsOutput>).thronglets?.find(
         t => t.session_id === sessionId
     );
@@ -225,7 +229,6 @@ async function listedRow(sessionId: string | undefined): Promise<ThrongletInfo |
 async function cancelSteps(args: Record<string, unknown>): Promise<void> {
     const accepted = await client.callTool(
         { name: 'run_thronglet', arguments: { ...args, background: true } },
-        CallToolResultSchema,
         { timeout: 300_000 }
     );
     if (accepted.isError === true) {
@@ -253,7 +256,6 @@ async function cancelSteps(args: Record<string, unknown>): Promise<void> {
     say(`cancel_thronglet session_id=${id}`);
     const cancelled = await client.callTool(
         { name: 'cancel_thronglet', arguments: { session_id: id } },
-        CallToolResultSchema,
         { timeout: 120_000 }
     );
     console.log(`   ${cancelled.isError === true ? 'error: ' : ''}${textOf(cancelled)}`);
@@ -267,7 +269,6 @@ async function cancelSteps(args: Record<string, unknown>): Promise<void> {
     say(`wait_thronglet session_id=${id}`);
     const waited = await client.callTool(
         { name: 'wait_thronglet', arguments: { session_id: id, timeout_s: 60 } },
-        CallToolResultSchema,
         { timeout: 120_000 }
     );
     const result = printResult(waited);
@@ -291,7 +292,6 @@ async function cancelSteps(args: Record<string, unknown>): Promise<void> {
 async function steerSteps(args: Record<string, unknown>): Promise<void> {
     const accepted = await client.callTool(
         { name: 'run_thronglet', arguments: { ...args, background: true } },
-        CallToolResultSchema,
         { timeout: 300_000 }
     );
     if (accepted.isError === true) {
@@ -314,7 +314,6 @@ async function steerSteps(args: Record<string, unknown>): Promise<void> {
     say(`send_message session_id=${id} steer timeout_s=${timeoutS}`);
     const steered = await client.callTool(
         { name: 'send_message', arguments: { session_id: id, prompt: STEER_PROMPT, steer: true, timeout_s: timeoutS } },
-        CallToolResultSchema,
         { timeout: (timeoutS + 60) * 1000 }
     );
     const result = printResult(steered);
@@ -383,9 +382,12 @@ let cwd: string | undefined;
 let createdCwd = false;
 try {
     say('list_harnesses');
-    const listed = await client.callTool({ name: 'list_harnesses', arguments: {} }, CallToolResultSchema, {
-        timeout: 180_000,
-    });
+    const listed = await client.callTool(
+        { name: 'list_harnesses', arguments: {} },
+        {
+            timeout: 180_000,
+        }
+    );
     const out = JSON.parse(textOf(listed)) as ListHarnessesOutput;
     console.log(
         table([

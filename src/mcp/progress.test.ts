@@ -5,7 +5,7 @@ function fakeExtra(token: string | number | undefined, fail = false) {
     const sent: ProgressNotification['params'][] = [];
     const extra = {
         ...(token === undefined ? {} : { _meta: { progressToken: token } }),
-        sendNotification: (n: ProgressNotification): Promise<void> => {
+        notify: (n: ProgressNotification): Promise<void> => {
             if (fail) return Promise.reject(new Error('transport closed'));
             sent.push(n.params);
             return Promise.resolve();

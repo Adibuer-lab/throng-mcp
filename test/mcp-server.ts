@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { type ElicitRequest, ElicitRequestSchema, type ElicitResult } from '@modelcontextprotocol/sdk/types.js';
+import { Client, type ElicitRequest, type ElicitResult } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { TASKS_EXTENSION } from '../src/mcp/tasks.ts';
 import { expect } from 'vitest';
 
 // The real server over stdio, driven by an MCP client: src/mcp.test.ts on the sources, scripts/pack.test.ts on dist/.
@@ -64,7 +64,7 @@ export async function connectServer(opts: {
         { name: 'throng-test', version: '0' },
         onElicit ? { capabilities: { elicitation: {} } } : {}
     );
-    if (onElicit) client.setRequestHandler(ElicitRequestSchema, request => onElicit(request));
+    if (onElicit) client.setRequestHandler('elicitation/create', request => onElicit(request));
     await client.connect(transport);
     const pid = transport.pid;
     if (!pid) expect.unreachable('server pid');
@@ -77,4 +77,73 @@ export function payloadOf(result: Record<string, unknown>): unknown {
     expect(content.length).toBe(1);
     expect(content[0]?.type).toBe('text');
     return JSON.parse(content[0]?.text ?? '');
+}
+
+export interface ModernConnection {
+    /**
+     * One JSON-RPC request on protocol revision 2026-07-28. `tasks` lists the Tasks extension in the request's client
+     * capabilities, `elicitation` form elicitation.
+     */
+    request(
+        method: string,
+        params: Record<string, unknown>,
+        caps?: { tasks?: boolean; elicitation?: boolean }
+    ): Promise<JsonRpcResponse>;
+    close: () => Promise<void>;
+}
+
+interface JsonRpcResponse {
+    result?: Record<string, unknown>;
+    error?: { code: number; message: string };
+}
+
+/**
+ * Starts `node <entry>` and speaks 2026-07-28 to it as raw JSON-RPC over the SDK's stdio transport: every request
+ * carries its own envelope, as there is no initialize. The SDK's Client can't take a task handle as a tools/call result,
+ * hence no Client.
+ */
+export async function connectModern(opts: {
+    entry: string;
+    cwd: string;
+    env: Record<string, string>;
+}): Promise<ModernConnection> {
+    const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [opts.entry],
+        cwd: opts.cwd,
+        env: opts.env,
+        stderr: 'pipe',
+    });
+    let stderr = '';
+    transport.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+    const pending = new Map<number, { resolve: (r: JsonRpcResponse) => void; reject: (e: Error) => void }>();
+    transport.onmessage = message => {
+        if (!('id' in message) || typeof message.id !== 'number') return;
+        pending.get(message.id)?.resolve(message as JsonRpcResponse);
+        pending.delete(message.id);
+    };
+    transport.onclose = () => {
+        for (const { reject } of pending.values()) reject(new Error(`server closed; stderr:\n${stderr.slice(-2000)}`));
+        pending.clear();
+    };
+    await transport.start();
+    let nextId = 0;
+    return {
+        request(method, params, { tasks = false, elicitation = false } = {}) {
+            const id = ++nextId;
+            const _meta = {
+                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                'io.modelcontextprotocol/clientInfo': { name: 'throng-test', version: '0' },
+                'io.modelcontextprotocol/clientCapabilities': {
+                    ...(tasks ? { extensions: { [TASKS_EXTENSION]: {} } } : {}),
+                    ...(elicitation ? { elicitation: { form: {} } } : {}),
+                },
+            };
+            return new Promise((resolve, reject) => {
+                pending.set(id, { resolve, reject });
+                transport.send({ jsonrpc: '2.0', id, method, params: { ...params, _meta } }).catch(reject);
+            });
+        },
+        close: () => transport.close(),
+    };
 }

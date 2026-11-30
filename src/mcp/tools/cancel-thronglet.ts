@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { cancelThronglet, stopBoundMs } from '../../cancel.ts';
 import { errorResult, jsonResult } from '../result.ts';
@@ -13,7 +13,7 @@ export function register(server: McpServer, env: ToolEnv): void {
             description:
                 "Cancels the session's running turn (session/cancel) and drops its queued messages; a pending wait_thronglet " +
                 'returns the cancelled error. The session is idle afterwards and accepts a new send_message. No-op on an idle session.',
-            inputSchema: { session_id: z.string().describe('session_id from run_thronglet') },
+            inputSchema: z.object({ session_id: z.string().describe('session_id from run_thronglet') }),
             annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
         },
         async args => {

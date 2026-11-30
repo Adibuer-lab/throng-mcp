@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { ThrongError } from '../../contract.ts';
 import { type RunContext, type RunOutcome, runCall } from '../../run.ts';
@@ -66,12 +66,12 @@ export function register(server: McpServer, env: ToolEnv): void {
                 ' steer: true interrupts the running turn and delivers this message next; queued messages follow it. ' +
                 'A session its harness cannot continue (resume or load) takes no further message, steer included: list_thronglets shows ' +
                 'it as accepts_messages: false.',
-            inputSchema,
+            inputSchema: z.object(inputSchema),
             annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
         },
-        (args, extra) =>
+        (args, call) =>
             args.background
-                ? env.callBackground(extra, ctx => sendMessage(args, ctx), args.session_id)
-                : env.callRun(extra, ctx => sendMessage(args, ctx))
+                ? env.callBackground(call, ctx => sendMessage(args, ctx), args.session_id)
+                : env.callRun(call, ctx => sendMessage(args, ctx))
     );
 }

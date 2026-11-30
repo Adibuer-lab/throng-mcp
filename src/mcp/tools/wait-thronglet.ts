@@ -1,8 +1,6 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { waitThronglet } from '../../wait.ts';
-import { createProgress } from '../progress.ts';
-import { toolResult } from '../result.ts';
 import type { ToolEnv } from '../tools.ts';
 
 const inputSchema = {
@@ -26,22 +24,18 @@ export function register(server: McpServer, env: ToolEnv): void {
                 "Waits until a session has no running or queued turn and returns the last turn's result: the same JSON as " +
                 'run_thronglet, or its error. With timeout_s elapsed returns {session_id, state, queued} instead. ' +
                 'Idempotent: the result is stored with the session.',
-            inputSchema,
+            inputSchema: z.object(inputSchema),
             annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
         },
-        async (args, extra) => {
-            const progress = createProgress(extra);
-            const result = await env.track(
+        (args, call) =>
+            env.call(call, ({ signal, progress }) =>
                 waitThronglet(args, {
                     sessions: env.sessions,
                     cacheDir: env.cacheDir,
-                    signal: extra.signal,
+                    signal,
                     progress,
                     defaultTimeoutS: env.loaded.config.limits.timeout_s,
                 })
-            );
-            if (!extra.signal.aborted) await progress.idle();
-            return toolResult(result);
-        }
+            )
     );
 }

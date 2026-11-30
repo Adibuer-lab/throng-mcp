@@ -146,7 +146,7 @@ describe('permissions', () => {
             ])
         );
         expect(answer).toStrictEqual({ outcome: { outcome: 'selected', optionId: 'no-def' } });
-        expect(decisions).toStrictEqual([{ title: 'write notes.txt', kind: 'edit', choice: 'no-def' }]);
+        expect(decisions).toStrictEqual([{ title: 'write notes.txt', kind: 'edit', choice: 'no-def', refused: true }]);
     });
 
     it('deny without a reject_once option answers cancelled', async () => {
@@ -159,7 +159,9 @@ describe('permissions', () => {
             ])
         );
         expect(answer).toStrictEqual({ outcome: { outcome: 'cancelled' } });
-        expect(decisions).toStrictEqual([{ title: 'write notes.txt', kind: 'edit', choice: 'cancelled' }]);
+        expect(decisions).toStrictEqual([
+            { title: 'write notes.txt', kind: 'edit', choice: 'cancelled', refused: true },
+        ]);
     });
 
     it('approves nothing by itself: a request shaped like the old submit_result goes to the answers', async () => {
@@ -172,7 +174,9 @@ describe('permissions', () => {
             rawInput: { result: { answer: 'pong' } },
         });
         expect(await bridge.answer(submitLike)).toStrictEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
-        expect(decisions).toStrictEqual([{ title: 'mcp__throng_result__submit_result', kind: 'other', choice: 'no' }]);
+        expect(decisions).toStrictEqual([
+            { title: 'mcp__throng_result__submit_result', kind: 'other', choice: 'no', refused: true },
+        ]);
     });
 
     it('cancelAll answers a pending request cancelled, and every later one', async () => {
@@ -194,7 +198,7 @@ describe('permissions', () => {
             outcome: { outcome: 'cancelled' },
         });
         expect(decisions.length).toBe(2);
-        expect(decisions.every(d => d.choice === 'cancelled')).toBe(true);
+        expect(decisions.every(d => d.choice === 'cancelled' && !d.refused)).toBe(true);
     });
 
     describe('allow', () => {
@@ -453,7 +457,9 @@ describe('permissions', () => {
             bridge.cancelAll();
             expect(await pending).toStrictEqual({ outcome: { outcome: 'cancelled' } });
             expect(elicitation.asked[0]?.opts.signal.aborted).toBe(true);
-            expect(decisions).toStrictEqual([{ title: 'write notes.txt', kind: 'edit', choice: 'cancelled' }]);
+            expect(decisions).toStrictEqual([
+                { title: 'write notes.txt', kind: 'edit', choice: 'cancelled', refused: false },
+            ]);
         });
     });
 });

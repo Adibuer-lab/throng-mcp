@@ -188,7 +188,11 @@ export async function runCall(call: Call, ctx: RunContext): Promise<RunOutcome> 
         }
         const toHuman = elicits(answers, ctx.elicitation);
         const permissions = createPermissionBridge(
-            decision => log.info('permission', { tool: call.tool, session: sessionId, ...decision }),
+            decision => {
+                log.info('permission', { tool: call.tool, session: sessionId, ...decision });
+                // The caller learns what the agent was refused: nobody may have seen the request.
+                if (decision.refused) warn(`permission refused: ${decision.title} (${decision.kind})`);
+            },
             deciderFor(answers, {
                 ...(ctx.elicitation ? { elicitation: ctx.elicitation } : {}),
                 elicitationTimeoutMs: config.limits.elicitation_s * 1000,

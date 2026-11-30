@@ -34,6 +34,8 @@ export interface PermissionDecision {
     title: string;
     kind: string;
     choice: string;
+    /** Answered with anything but an allow, other than by `cancelAll` (the run itself ending). */
+    refused: boolean;
 }
 
 /** Decides one request; `signal` aborts when the bridge is cancelled (a pending elicitation stops waiting). */
@@ -229,10 +231,13 @@ export function createPermissionBridge(
 
     const report = (request: RequestPermissionRequest, outcome: Outcome) => {
         const { toolCall } = request;
+        const selected =
+            outcome.outcome === 'selected' ? request.options.find(o => o.optionId === outcome.optionId) : undefined;
         onDecision({
             title: toolCall.title ?? toolCall.toolCallId,
             kind: toolCall.kind ?? 'other',
             choice: outcome.outcome === 'selected' ? outcome.optionId : 'cancelled',
+            refused: !controller.signal.aborted && !selected?.kind.startsWith('allow'),
         });
     };
 

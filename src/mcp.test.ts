@@ -669,7 +669,7 @@ describe('run_thronglet over stdio', () => {
         }
     });
 
-    it('permission_answers auto: asks a client with elicitation, rejects without one, no warning', async () => {
+    it('permission_answers auto: asks a client with elicitation, rejects without one and reports it', async () => {
         const asked: ElicitRequest['params'][] = [];
         const withDialog = await connect('permission', {}, join(dir, 'cache'), {
             config: 'permission_answers: auto',
@@ -698,7 +698,7 @@ describe('run_thronglet over stdio', () => {
             expect(result.isError).toBe(undefined);
             const payload = payloadOf(result) as RunSuccess;
             expect(payload.text).toBe('rejected');
-            expect(payload.warnings).toBe(undefined);
+            expect(payload.warnings).toStrictEqual(['permission refused: write notes.txt (edit)']);
         } finally {
             await without.close();
         }
@@ -901,6 +901,9 @@ describe('Tasks extension on protocol revision 2026-07-28', () => {
                 const created = await start(auto.server, run);
                 const task = await poll(auto.server, created.result?.taskId, terminal);
                 expect((payload(task.result) as RunSuccess).text).toBe('rejected');
+                expect((payload(task.result) as RunSuccess).warnings).toStrictEqual([
+                    'permission refused: write notes.txt (edit)',
+                ]);
             } finally {
                 await auto.server.close();
             }

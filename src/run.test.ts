@@ -581,21 +581,23 @@ describe('permission settings', () => {
                 const { outcome, modes } = await splitRun(mode, answers, { elicitation });
                 const payload = ok(outcome);
                 expect(payload.text).toBe(text);
-                expect(payload.warnings).toBe(undefined);
+                expect(payload.warnings).toStrictEqual(
+                    text === 'rejected' ? ['permission refused: write notes.txt (edit)'] : undefined
+                );
                 expect(modes).toStrictEqual([mode === 'auto' ? 'auto' : 'default']);
                 expect(elicitation.asked).toHaveLength(asked as number);
             });
         }
     }
 
-    it('permission_answers auto without an elicitation: rejected, no warning, one log line', async () => {
+    it('permission_answers auto without an elicitation: rejected and reported in warnings, one log line', async () => {
         const info = vi.spyOn(log, 'info');
         try {
             const progress = recordingProgress();
             const { outcome, modes } = await splitRun('auto', 'auto', { progress });
             const payload = ok(outcome);
             expect(payload.text).toBe('rejected');
-            expect(payload.warnings).toBe(undefined);
+            expect(payload.warnings).toStrictEqual(['permission refused: write notes.txt (edit)']);
             expect(modes).toStrictEqual(['auto']);
             expect(progress.calls).not.toContain('tool permission: write notes.txt');
             const fallback = info.mock.calls.filter(([message]) => message.startsWith('permission_answers auto'));
